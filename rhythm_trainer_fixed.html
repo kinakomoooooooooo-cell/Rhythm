@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Rhythm Trainer Fixed</title>
+<style>
+body { font-family: sans-serif; padding:20px; }
+button { padding:10px 20px; font-size:16px; }
+#result { margin-top:20px; font-size:20px; }
+</style>
+</head>
+<body>
+<h1>Rhythm Trainer (Fixed Android Chrome)</h1>
+
+<label>BPM: <input id="bpm" type="number" value="120"></label>
+<button id="startBtn">スタート</button>
+<div id="result"></div>
+<canvas id="graph" width="400" height="200" style="border:1px solid #ccc;margin-top:20px;"></canvas>
+
+<script>
+let audioCtx;
+let micStream;
+let analyser;
+let dataArray;
+let clickTimes = [];
+let deviations = [];
+let detecting = false;
+
+async function startRhythm() {
+    const bpm = Number(document.getElementById("bpm").value);
+
+    // AudioContext を確実にユーザー操作で有効化
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    await audioCtx.resume();
+
+    // マイク許可
+    try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch(e) {
+        alert("マイクが使えません: " + e);
+        return;
+    }
+
+    // Audio ノード準備
+    const micSource = audioCtx.createMediaStreamSource(micStream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 2048;
+    micSource.connect(analyser);
+    dataArray = new Uint8Array(analyser.fftSize);
+
+    // メトロノーム開始
+    const interval = 60000 / bpm;
+    setInterval(playClick, interval);
+
+    if (!detecting) {
+        detecting = true;
+        detectSound();
+    }
+
+    drawGraph();
+}
+
+function playClick() {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.frequency.value = 2000;
+    gain.gain.setValueAtTime(1, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.05);
+
+    clickTimes.push(audioCtx.currentTime);
+}
+
+function detectSound() {
+    analyser.getByteTimeDomainData(dataArray);
+
+    let peak = false;
+    for (let i = 0; i < dataArray.length; i++) {
+        if (Math.abs(dataArray[i] - 128) > 40) {
+            peak = true;
+            break;
+        }
+    }
+
+    if (peak) {
+        const now = audioCtx.currentTime;
+        const lastClick = clickTimes[clickTimes.length - 1] || 0;
+        const diff = (now - lastClick) * 1000;
+
+        if (diff !== 0) {
+            let msg = diff > 0 ? `遅れ：${diff.toFixed(1)} ms` : `早まり：${diff.toFixed(1)} ms`;
+            document.getElementById("result").textContent = msg;
+
+            deviations.push(diff);
+            drawGraph();
+        }
+    }
+
+    requestAnimationFrame(detectSound);
+}
+
+function drawGraph() {
+    const canvas = document.getElementById("graph");
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    ctx.beginPath();
+    ctx.moveTo(0, canvas.height/2);
+    ctx.lineTo(canvas.width, canvas.height/2);
+    ctx.strokeStyle = "#888";
+    ctx.stroke();
+
+    ctx.beginPath();
+    let slice = deviations.slice(-40);
+    slice.forEach((d,i)=>{
+        const x = (canvas.width/40)*i;
+        const y = canvas.height/2 - d/2;
+        if(i===0) ctx.moveTo(x,y);
+        else ctx.lineTo(x,y);
+    });
+
+    ctx.strokeStyle="#000";
+    ctx.stroke();
+}
+
+document.getElementById("startBtn").onclick = startRhythm;
+</script>
+
+</body>
+</html>
